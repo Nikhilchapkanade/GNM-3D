@@ -1,0 +1,17 @@
+# Virtual environment & cloned upstream dependency
+.venv/
+GNM/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Heavy cached model weights (if ever copied locally)
+*.tflite
