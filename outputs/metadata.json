@@ -1,0 +1,30 @@
+{
+  "input_image": "c:\\Users\\nikhi\\OneDrive\\Desktop\\GNM\\input\\walter_white.jpg",
+  "width": 2000,
+  "height": 1333,
+  "num_vertices": 17821,
+  "num_triangles": 35324,
+  "has_vertex_uvs": true,
+  "has_triangle_uvs_udim": true,
+  "udim_tiles": [
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007
+  ],
+  "udim_tile_info": {
+    "1001": "SKIN",
+    "1002": "LEFT_EYE_INTERIOR",
+    "1003": "LEFT_EYE_EXTERIOR",
+    "1004": "RIGHT_EYE_INTERIOR",
+    "1005": "RIGHT_EYE_EXTERIOR",
+    "1006": "TEETH_AND_GUMS",
+    "1007": "TONGUE"
+  },
+  "landmark_preset": "edge_xxs",
+  "gmr_preset": "vit_large",
+  "elapsed_sec": 138.99
+}
