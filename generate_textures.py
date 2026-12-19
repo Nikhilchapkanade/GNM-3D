@@ -208,33 +208,61 @@ def _project_skin_texture(
   vz = zbuf[zyi, zxi]
   not_occ = (~np.isfinite(vz)) | (pts[:, 2] <= vz + 0.14)
 
-  valid_flat = in_img & not_occ & (facing > 0.02)
+  # Compute smooth facing confidence weight (0 at edge, 1 straight on)
+  # Use a clean higher cutoff on the right side only where the jaw turns away from the camera
+  u_norm = np.zeros((tex_size, tex_size), dtype=np.float32)
+  u_norm[:] = np.linspace(0.0, 1.0, tex_size, dtype=np.float32)[None, :]
+
+  facing_map = np.zeros((tex_size, tex_size), dtype=np.float32)
+  facing_map[cov_mask] = facing
+
+  # Avoid sampling background/hat/ear-edge streak on the turned-away right cheek
+  valid_flat = in_img & not_occ & (facing > 0.22)
   valid = np.zeros((tex_size, tex_size), dtype=bool)
   valid[cov_mask] = valid_flat
 
-  tex = np.empty((tex_size, tex_size, 3), dtype=np.float32)
-  tex[:] = skin_base[None, None, :]
-  tmp = np.zeros_like(tex)
-  tmp[cov_mask] = sampled_flat
-  tex[valid] = tmp[valid]
+  # Erode mask slightly to drop stretched silhouette boundary pixels
+  valid_u8 = valid.astype(np.uint8)
+  kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+  valid_u8 = cv2.erode(valid_u8, kernel, iterations=1)
+  valid = valid_u8 > 0
 
-  # Mirror-fill one-sided shadows/profile gently
-  tex_flip = tex[:, ::-1, :]
-  valid_flip = valid[:, ::-1]
-  fill_mirror = (~valid) & valid_flip
-  tex[fill_mirror] = tex_flip[fill_mirror]
-  valid_combined = valid | valid_flip
+  # Sampled texture buffer
+  tmp = np.full((tex_size, tex_size, 3), skin_base, dtype=np.float32)
+  tmp_cov = np.zeros_like(tmp)
+  tmp_cov[cov_mask] = sampled_flat
+  tmp[valid] = tmp_cov[valid]
 
-  # Smooth inpaint remaining occluded regions (back of head / UV gutters)
+  # Compute soft feather weight from distance to invalid boundary
+  dist_valid = cv2.distanceTransform(valid.astype(np.uint8), cv2.DIST_L2, 5)
+  alpha_orig = np.clip(dist_valid / 28.0, 0.0, 1.0)
+  # Strongly trust the crisp camera-facing front/left; softly blend far right side from mirror
+  flip_tmp = tmp[:, ::-1, :]
+  alpha_flip = alpha_orig[:, ::-1]
+
+  # Combined feathered symmetry blend (eliminates the hard crescent seam!)
+  w_sum = np.maximum(alpha_orig + alpha_flip, 1e-6)
+  tex_blend = (tmp * alpha_orig[..., None] + flip_tmp * alpha_flip[..., None]) / w_sum[..., None]
+  has_either = (alpha_orig + alpha_flip) > 0.02
+
+  # Prefer original pixels wherever they are solidly visible and not grazing
+  prefer_orig = np.clip((alpha_orig - 0.35) / 0.45, 0.0, 1.0)[..., None]
+  tex = tex_blend * (1.0 - prefer_orig) + tmp * prefer_orig
+
+  # Fill remaining unmapped areas (back of head / UV gutters) with smooth inpainting from skin base
   tex_u8 = np.clip(tex, 0, 255).astype(np.uint8)
-  inpaint_mask = (~valid_combined).astype(np.uint8) * 255
+  inpaint_mask = (~has_either).astype(np.uint8) * 255
   if np.any(inpaint_mask):
-    tex_u8 = cv2.inpaint(tex_u8, inpaint_mask, inpaintRadius=12, flags=cv2.INPAINT_TELEA)
+    tex_u8 = cv2.inpaint(tex_u8, inpaint_mask, inpaintRadius=16, flags=cv2.INPAINT_TELEA)
 
-  # Gentle pore grain for photographic realism
-  rng = np.random.default_rng(42)
-  grain = rng.normal(0.0, 1.4, size=(tex_size, tex_size, 1)).astype(np.float32)
-  tex_final = np.clip(tex_u8.astype(np.float32) + grain, 0, 255).astype(np.uint8)
+  # Smooth seam transitions gently in the back/outer region while keeping the face sharp
+  smooth = cv2.GaussianBlur(tex_u8, (15, 15), 4.0)
+  keep_sharp = np.clip(alpha_orig * 1.4, 0.0, 1.0)[..., None]
+  tex_final = np.clip(
+      tex_u8.astype(np.float32) * keep_sharp + smooth.astype(np.float32) * (1.0 - keep_sharp),
+      0,
+      255,
+  ).astype(np.uint8)
 
   return tex_final, valid.astype(np.uint8) * 255
 
@@ -363,6 +391,128 @@ def _export_glb(
   scene.export(str(out_path))
 
 
+def _render_textured_view(
+    vertices: np.ndarray,
+    normals: np.ndarray,
+    triangles: np.ndarray,
+    tri_uvs_local: np.ndarray,
+    tri_tiles: np.ndarray,
+    skin_tile: int,
+    skin_albedo: np.ndarray,
+    iris_albedo: np.ndarray,
+    width: int = 640,
+    height: int = 680,
+    yaw_deg: float = 0.0,
+) -> np.ndarray:
+  """Renders the fitted 3D GNM head with its UV textures wrapped onto the geometry."""
+  verts = vertices.astype(np.float32).copy()
+  norms = normals.astype(np.float32).copy()
+  center = 0.5 * (verts.min(axis=0) + verts.max(axis=0))
+  verts -= center
+
+  yaw = np.deg2rad(yaw_deg)
+  rot = np.array([
+      [np.cos(yaw), 0.0, np.sin(yaw)],
+      [0.0, 1.0, 0.0],
+      [-np.sin(yaw), 0.0, np.cos(yaw)],
+  ], dtype=np.float32)
+  verts = verts @ rot.T
+  norms = norms @ rot.T
+
+  span = float(np.max(verts.max(axis=0)[:2] - verts.min(axis=0)[:2]))
+  scale = (0.78 * min(width, height)) / max(span, 1e-5)
+  sx = verts[:, 0] * scale + width * 0.5
+  sy = verts[:, 1] * scale + height * 0.5
+  sz = verts[:, 2]
+
+  canvas = np.full((height, width, 3), (14, 13, 11), dtype=np.uint8)
+  zbuf = np.full((height, width), np.inf, dtype=np.float32)
+
+  # Subtle studio lighting that complements the photographed lighting
+  key_dir = np.array([-0.35, -0.35, -0.87], dtype=np.float32)
+  key_dir /= np.linalg.norm(key_dir)
+  rim_dir = np.array([0.4, -0.3, 0.86], dtype=np.float32)
+  rim_dir /= np.linalg.norm(rim_dir)
+
+  sh, sw = skin_albedo.shape[:2]
+  ih, iw = iris_albedo.shape[:2]
+  skin_f = skin_albedo.astype(np.float32)
+  iris_f = iris_albedo.astype(np.float32)
+
+  tri_z = sz[triangles].mean(axis=1)
+  order = np.argsort(-tri_z)
+
+  for idx in order:
+    tri = triangles[idx]
+    fn = norms[tri].mean(axis=0)
+    fn_l = float(np.linalg.norm(fn))
+    if fn_l < 1e-6:
+      continue
+    fn /= fn_l
+    if fn[2] > 0.15:
+      continue
+
+    px0, py0 = sx[tri[0]], sy[tri[0]]
+    px1, py1 = sx[tri[1]], sy[tri[1]]
+    px2, py2 = sx[tri[2]], sy[tri[2]]
+
+    x0 = max(0, int(np.floor(min(px0, px1, px2))))
+    x1 = min(width - 1, int(np.ceil(max(px0, px1, px2))))
+    y0 = max(0, int(np.floor(min(py0, py1, py2))))
+    y1 = min(height - 1, int(np.ceil(max(py0, py1, py2))))
+    if x1 < x0 or y1 < y0:
+      continue
+
+    denom = (py1 - py2) * (px0 - px2) + (px2 - px1) * (py0 - py2)
+    if abs(denom) < 1e-5:
+      continue
+
+    gx, gy = np.meshgrid(
+        np.arange(x0, x1 + 1, dtype=np.float32),
+        np.arange(y0, y1 + 1, dtype=np.float32),
+    )
+    w0 = ((py1 - py2) * (gx - px2) + (px2 - px1) * (gy - py2)) / denom
+    w1 = ((py2 - py0) * (gx - px2) + (px0 - px2) * (gy - py2)) / denom
+    w2 = 1.0 - w0 - w1
+    inside = (w0 >= 0.0) & (w1 >= 0.0) & (w2 >= 0.0)
+    if not np.any(inside):
+      continue
+
+    tz = w0[inside] * sz[tri[0]] + w1[inside] * sz[tri[1]] + w2[inside] * sz[tri[2]]
+    sub_y, sub_x = np.nonzero(inside)
+    yy = y0 + sub_y
+    xx = x0 + sub_x
+    closer = tz < zbuf[yy, xx]
+    if not np.any(closer):
+      continue
+    yy, xx, tz = yy[closer], xx[closer], tz[closer]
+    cw0, cw1, cw2 = w0[inside][closer], w1[inside][closer], w2[inside][closer]
+    zbuf[yy, xx] = tz
+
+    uv = tri_uvs_local[idx]
+    u = cw0 * uv[0, 0] + cw1 * uv[1, 0] + cw2 * uv[2, 0]
+    v = cw0 * uv[0, 1] + cw1 * uv[1, 1] + cw2 * uv[2, 1]
+
+    tile_id = int(tri_tiles[idx])
+    if tile_id == skin_tile:
+      tx = np.clip((u * (sw - 1)).astype(np.int32), 0, sw - 1)
+      ty = np.clip(((1.0 - v) * (sh - 1)).astype(np.int32), 0, sh - 1)
+      col = skin_f[ty, tx]
+    elif tile_id in (1002, 1003, 1004, 1005):
+      tx = np.clip((u * (iw - 1)).astype(np.int32), 0, iw - 1)
+      ty = np.clip(((1.0 - v) * (ih - 1)).astype(np.int32), 0, ih - 1)
+      col = iris_f[ty, tx]
+    else:
+      col = np.array([195.0, 178.0, 162.0], dtype=np.float32)
+
+    shade = 0.72 + 0.34 * max(0.0, float(np.dot(fn, key_dir)))
+    rim = (max(0.0, float(np.dot(fn, rim_dir))) ** 3.0) * 0.22
+    lit = col * shade + np.array([235.0, 170.0, 82.0], dtype=np.float32) * rim
+    canvas[yy, xx] = np.clip(lit, 0, 255).astype(np.uint8)
+
+  return canvas
+
+
 def main(argv) -> None:
   del argv
   out_dir = Path(_OUTPUTS_DIR.value)
@@ -416,6 +566,20 @@ def main(argv) -> None:
       iris_albedo=iris_albedo,
   )
   logging.info("Exported textured GLB to %s (%.2f MB)", glb_path, glb_path.stat().st_size / 1e6)
+
+  logging.info("Rendering multi-view textured 3D head showcase...")
+  r_left = _render_textured_view(
+      vertices, normals, triangles, tri_uvs_local, tri_tiles, skin_tile, skin_albedo, iris_albedo, yaw_deg=-28.0
+  )
+  r_front = _render_textured_view(
+      vertices, normals, triangles, tri_uvs_local, tri_tiles, skin_tile, skin_albedo, iris_albedo, yaw_deg=0.0
+  )
+  r_right = _render_textured_view(
+      vertices, normals, triangles, tri_uvs_local, tri_tiles, skin_tile, skin_albedo, iris_albedo, yaw_deg=28.0
+  )
+  showcase = np.concatenate([r_left, r_front, r_right], axis=1)
+  Image.fromarray(showcase).save(out_dir / "04_textured_head_render.png")
+  logging.info("Saved 04_textured_head_render.png")
 
 
 if __name__ == "__main__":
