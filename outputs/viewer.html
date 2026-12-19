@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Walter White (Heisenberg) — GNM Prediction 3D Showcase</title>
+<style>
+  :root {
+    --bg: #0c0b09;
+    --panel: rgba(20, 18, 15, 0.88);
+    --amber: #e2a43b;
+    --green: #38a169;
+    --text: #f3efe6;
+    --muted: #9a9284;
+    --border: rgba(226, 164, 59, 0.22);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 50% 35%, #231c13 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    background: linear-gradient(180deg, rgba(10,9,7,0.95) 0%, rgba(10,9,7,0.0) 100%);
+    z-index: 20;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .title-block h1 { font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }
+  .title-block .badge {
+    display: inline-block;
+    background: var(--green);
+    color: #fff;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 13px;
+    margin-right: 4px;
+    vertical-align: middle;
+  }
+  .title-block p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  nav { display: flex; gap: 6px; align-items: center; }
+  nav button {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+  }
+  nav button:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+  nav button.active {
+    color: #fff;
+    background: rgba(226, 164, 59, 0.16);
+    border-color: var(--amber);
+    box-shadow: 0 0 18px rgba(226,164,59,0.2);
+  }
+  main { flex: 1; position: relative; overflow: hidden; }
+  .stage {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .stage.active { display: flex; }
+  .stage img.hero {
+    max-width: 92%;
+    max-height: 86vh;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 80px rgba(0,0,0,0.7);
+    background: #000;
+  }
+  .tex-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(220px, 340px));
+    gap: 18px;
+    max-height: 84vh;
+    overflow: auto;
+  }
+  .tex-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    text-align: center;
+  }
+  .tex-card img {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    border-radius: 6px;
+    background: #141210;
+  }
+  .tex-card span { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  #canvas-wrap { position: absolute; inset: 0; }
+  .hud-side {
+    position: absolute;
+    top: 20px;
+    left: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 10;
+  }
+  .thumb {
+    width: 108px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px;
+    cursor: pointer;
+    transition: transform 0.15s ease;
+  }
+  .thumb:hover { transform: scale(1.04); border-color: var(--amber); }
+  .thumb img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 4px; display: block; }
+  .thumb span { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; text-align: center; }
+  .controls {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    border-radius: 999px;
+    z-index: 10;
+    backdrop-filter: blur(8px);
+  }
+  .controls button {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.12);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .controls button.active, .controls button:hover {
+    background: var(--amber);
+    color: #14100a;
+    border-color: var(--amber);
+  }
+  .status {
+    position: absolute;
+    bottom: 24px;
+    right: 24px;
+    font-size: 11px;
+    color: var(--muted);
+    z-index: 10;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <div class="title-block">
+    <h1><span class="badge">Br</span>eaking <span class="badge">Ba</span>d — Walter White</h1>
+    <p>GNM v4 Head · GLR (729 landmarks) · GMR + JAX Fitter · Projected PBR Textures</p>
+  </div>
+  <nav id="tabs">
+    <button data-tab="input">Input</button>
+    <button data-tab="landmarks">Landmarks</button>
+    <button data-tab="mesh">GNM Head</button>
+    <button data-tab="textures">Textures</button>
+    <button data-tab="scene" class="active">3D Scene</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-input" class="stage">
+    <img class="hero" src="01_input.png" alt="Input portrait" />
+  </section>
+  <section id="tab-landmarks" class="stage">
+    <img class="hero" src="02_landmarks.png" alt="729 dense facial landmarks" />
+  </section>
+  <section id="tab-mesh" class="stage">
+    <img class="hero" src="03_gnm_head_preview.png" alt="Fitted GNM Head multi-view" />
+  </section>
+  <section id="tab-textures" class="stage">
+    <div class="tex-grid">
+      <div class="tex-card"><img src="skin_albedo.png" alt="Skin Albedo UV" /><span>Skin Albedo UV</span></div>
+      <div class="tex-card"><img src="iris_albedo.png" alt="Iris UV" /><span>Iris Albedo UV</span></div>
+      <div class="tex-card"><img src="skin_roughness.png" alt="Skin Roughness UV" /><span>Skin Roughness Map</span></div>
+      <div class="tex-card"><img src="skin_normal.png" alt="Skin Normal UV" /><span>Skin Normal Map</span></div>
+    </div>
+  </section>
+  <section id="tab-scene" class="stage active">
+    <div id="canvas-wrap"></div>
+    <div class="hud-side">
+      <div class="thumb" onclick="switchTab('textures')"><img src="skin_albedo.png" alt="Skin UV" /><span>Skin UV</span></div>
+      <div class="thumb" onclick="switchTab('textures')"><img src="iris_albedo.png" alt="Iris UV" /><span>Iris UV</span></div>
+      <div class="thumb" onclick="switchTab('landmarks')"><img src="02_landmarks.png" alt="Landmarks" /><span>729 Landmarks</span></div>
+    </div>
+    <div class="controls">
+      <button id="btn-textured" class="active">Textured PBR</button>
+      <button id="btn-clay">Clay Mesh</button>
+      <button id="btn-wire">Wireframe</button>
+      <button id="btn-spin" class="active">Auto-Orbit</button>
+    </div>
+    <div class="status" id="status">Loading gnm_head_textured.glb…</div>
+  </section>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+window.switchTab = function(name) {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.stage').forEach(s => s.classList.toggle('active', s.id === 'tab-' + name));
+};
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => window.switchTab(b.dataset.tab)));
+
+const wrap = document.getElementById('canvas-wrap');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+wrap.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, wrap.clientWidth / wrap.clientHeight, 0.01, 100);
+camera.position.set(0.18, 0.04, 0.62);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.1;
+
+// Breaking Bad golden-amber desert studio lighting
+const hemi = new THREE.HemisphereLight(0xffe7c2, 0x262933, 0.75);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xffcf8b, 2.3);
+key.position.set(-1.5, 1.4, 2.0);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0x7ca2d6, 0.75);
+fill.position.set(2.0, 0.3, 1.2);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0xf2a53c, 1.85);
+rim.position.set(0.6, 1.2, -2.2);
+scene.add(rim);
+
+const origMaterials = new Map();
+const clayMat = new THREE.MeshStandardMaterial({ color: 0xcab8a4, roughness: 0.58, metalness: 0.02 });
+const wireMat = new THREE.MeshBasicMaterial({ color: 0xe2a43b, wireframe: true });
+let loadedRoot = null;
+
+new GLTFLoader().load('gnm_head_textured.glb', (gltf) => {
+  loadedRoot = gltf.scene;
+  const box = new THREE.Box3().setFromObject(loadedRoot);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z) || 1;
+  loadedRoot.position.sub(center);
+  loadedRoot.scale.multiplyScalar(0.32 / maxDim);
+  loadedRoot.traverse((child) => {
+    if (child.isMesh) origMaterials.set(child, child.material);
+  });
+  scene.add(loadedRoot);
+  document.getElementById('status').textContent = '17,821 verts · 35,324 tris · Drag to orbit';
+}, undefined, (err) => {
+  document.getElementById('status').textContent = 'Load via local HTTP server (see instructions)';
+  console.error(err);
+});
+
+function setMode(mode) {
+  ['btn-textured', 'btn-clay', 'btn-wire'].forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById('btn-' + mode).classList.add('active');
+  if (!loadedRoot) return;
+  loadedRoot.traverse((child) => {
+    if (!child.isMesh) return;
+    if (mode === 'textured') child.material = origMaterials.get(child);
+    if (mode === 'clay') child.material = clayMat;
+    if (mode === 'wire') child.material = wireMat;
+  });
+}
+document.getElementById('btn-textured').onclick = () => setMode('textured');
+document.getElementById('btn-clay').onclick = () => setMode('clay');
+document.getElementById('btn-wire').onclick = () => setMode('wire');
+document.getElementById('btn-spin').onclick = (e) => {
+  controls.autoRotate = !controls.autoRotate;
+  e.target.classList.toggle('active', controls.autoRotate);
+};
+
+window.addEventListener('resize', () => {
+  camera.aspect = wrap.clientWidth / wrap.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+});
+
+(function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+})();
+</script>
+</body>
+</html>
